@@ -130,7 +130,8 @@ td .cell{background:none;border:0;font:inherit;padding:4px 0;min-height:36px;wid
 .gname{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 /* questions */
 .topic{font-size:15px;font-weight:800;color:var(--red);margin:10px 2px -4px}
-.q{display:grid;gap:12px}
+.q{display:grid;gap:12px;transition:box-shadow .3s}
+.q.flash{box-shadow:0 0 0 3px var(--red)}
 .qh{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:start}
 .pick{width:40px;height:40px;border-radius:12px;border:2px solid var(--gray);background:var(--surf);color:#fff;font-weight:900}
 .pick[aria-pressed=true]{background:var(--ink);border-color:var(--ink)}
@@ -442,6 +443,7 @@ async function load(){
     for(const k of ['sales','months','tasks','questions','facts','costs','meetings'])S[k]=toMap(d[k]);
     if(!loadedOnce){loadedOnce=true;$('#lock').hidden=true;$('#app').hidden=false;route()}
     renderAll();
+    for(const k of [...dirty.keys()])if(!timers.has(k))flush(k); /* 못 보낸 의견 다시 저장 */
     status('최신 상태 · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}));
   }catch(e){
     if(e.status===401||e.status===403)return lock();
@@ -615,11 +617,14 @@ function renderSales(){renderReadout();renderFacts();renderYears();renderTable()
 /* ---------- overlay ---------- */
 let editing=null;
 const FORMS=['f-sale','f-note','f-fact','f-net','f-q','f-meet'];
-function openOv(id,focus=true){$('#ov').hidden=false;FORMS.forEach(f=>$('#'+f).hidden=f!==id);if(focus)setTimeout(()=>$('#'+id).querySelector('input,textarea').focus(),30)}
+let ovTouched=false;
+$('#ov').addEventListener('input',()=>ovTouched=true);
+function openOv(id,focus=true){ovTouched=false;$('#ov').hidden=false;FORMS.forEach(f=>$('#'+f).hidden=f!==id);if(focus)setTimeout(()=>$('#'+id).querySelector('input,textarea').focus(),30)}
 function closeOv(){const wasNet=!$('#f-net').hidden;$('#ov').hidden=true;editing=null;if(wasNet){flushCosts();renderSales()}}
 document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',closeOv));
-$('#ov').addEventListener('click',e=>{if(e.target.id==='ov')closeOv()});
-addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#ov').hidden)closeOv()});
+/* 바깥을 눌러 닫는 건 아무것도 안 적었을 때만 — 적던 글이 실수로 사라지지 않게 */
+$('#ov').addEventListener('click',e=>{if(e.target.id==='ov'&&!ovTouched)closeOv()});
+addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#ov').hidden&&!ovTouched)closeOv()});
 
 function openSale(y,m){
   const d=get(y,m)||{};editing={y,m};
@@ -780,7 +785,7 @@ function fillCard(el,q,i){
   const p=el.querySelector('.pick');p.setAttribute('aria-pressed',String(picked.has(q.id)));p.textContent=picked.has(q.id)?'✓':'';
   el.querySelectorAll('[data-lbl]').forEach(l=>l.textContent=l.dataset.lbl==='agreed'?'합의한 내용':NAME(l.dataset.lbl)+' 의견');
   el.querySelectorAll('textarea').forEach(t=>{const k=q.id+'|'+t.dataset.f;
-    if(document.activeElement!==t&&!dirty.has(k)){const v=q[t.dataset.f]||'';if(t.value!==v)t.value=v}
+    if(document.activeElement!==t){const v=dirty.has(k)?dirty.get(k):q[t.dataset.f]||'';if(t.value!==v)t.value=v}
     t.placeholder=t.dataset.f==='agreed'?'아직 합의 전':'아직 안 적음'});
 }
 function renderTalk(){
@@ -817,9 +822,16 @@ function flush(k){
   clearTimeout(timers.get(k));timers.delete(k);if(!dirty.has(k))return;
   const [id,f]=k.split('|'),v=dirty.get(k),q=S.questions.get(id);
   if(q)S.questions.set(id,{...q,[f]:v});
-  write(()=>rpc('save_answer',{p_id:id,p_field:f,p_value:v})).then(()=>{if(dirty.get(k)===v)dirty.delete(k)});
+  /* 저장이 실패하면 적은 글을 그대로 두고, 다음 새로고침 때 다시 저장 */
+  write(()=>rpc('save_answer',{p_id:id,p_field:f,p_value:v})).then(ok=>{if(ok&&dirty.get(k)===v){dirty.delete(k);keepDirty()}});
 }
-$('#qs').addEventListener('input',e=>{const t=e.target;if(!t.dataset.q)return;const k=t.dataset.q+'|'+t.dataset.f;dirty.set(k,t.value);clearTimeout(timers.get(k));timers.set(k,setTimeout(()=>flush(k),1200))});
+/* 아직 저장 안 된 의견은 폰에도 보관 — 앱을 나갔다 와도 남게 */
+function keepDirty(){ls.set('dirty',JSON.stringify([...dirty]))}
+try{for(const [k,v] of JSON.parse(ls.get('dirty')||'[]'))dirty.set(k,v)}catch(e){}
+function flushAll(){for(const k of [...dirty.keys()])flush(k)}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)flushAll()});
+addEventListener('pagehide',flushAll);
+$('#qs').addEventListener('input',e=>{const t=e.target;if(!t.dataset.q)return;const k=t.dataset.q+'|'+t.dataset.f;dirty.set(k,t.value);keepDirty();clearTimeout(timers.get(k));timers.set(k,setTimeout(()=>flush(k),1200))});
 $('#qs').addEventListener('change',e=>{const t=e.target;if(t.dataset.q)flush(t.dataset.q+'|'+t.dataset.f)});
 $('#qs').addEventListener('focusout',()=>setTimeout(()=>{if(!$('#qs').contains(document.activeElement))renderTalk()},300));
 $('#qs').addEventListener('click',e=>{
@@ -838,7 +850,8 @@ $('#q-add').addEventListener('click',()=>openQ(null));
 function openQ(id){
   const q=id?S.questions.get(id)||{}:{};editing={id};
   $('#fq-t').textContent=id?'질문 고치기':'질문 추가';
-  $('#fq-topic').value=q.topic||'';$('#fq-title').value=q.title||(id?q.q||'':'');$('#fq-q').value=q.title?q.q||'':(id?'':'');
+  let dr={};if(!id)try{dr=JSON.parse(ls.get('draft-q')||'{}')}catch(e){}
+  $('#fq-topic').value=q.topic||dr.topic||'';$('#fq-title').value=q.title||(id?q.q||'':dr.title||'');$('#fq-q').value=q.title?q.q||'':(id?'':dr.q||'');
   $('#fq-del').hidden=!id;$('#fq-del').classList.remove('arm');$('#fq-del').textContent='삭제';openOv('f-q');
 }
 $('#f-q').addEventListener('submit',e=>{
@@ -847,8 +860,15 @@ $('#f-q').addEventListener('submit',e=>{
   if(!a.p_title)return;if(!a.p_q)a.p_q=a.p_title;
   if(id)S.questions.set(id,{...S.questions.get(id),topic:a.p_topic,title:a.p_title,q:a.p_q});
   closeOv();renderTalk();
-  write(async()=>{const r=await rpc('save_question',a);if(r&&r.id){S.questions.set(r.id,r);renderTalk()}});
+  write(async()=>{const r=await rpc('save_question',a);if(r&&r.id){S.questions.set(r.id,r);renderTalk();if(!id)showQ(r.id)}})
+    .then(ok=>{if(!id){if(ok)ls.set('draft-q','');else toast('저장하지 못했어요. “질문 추가”를 다시 누르면 적던 내용이 남아 있어요.')}});
 });
+/* 새 질문 적는 중인 내용을 폰에 임시 보관 */
+$('#f-q').addEventListener('input',()=>{if(editing&&!editing.id)ls.set('draft-q',JSON.stringify({topic:$('#fq-topic').value,title:$('#fq-title').value,q:$('#fq-q').value}))});
+function showQ(id){
+  const el=cards.get(id);if(!el)return;toast('질문을 올렸어요.');
+  el.scrollIntoView({block:'center',behavior:'smooth'});el.classList.add('flash');setTimeout(()=>el.classList.remove('flash'),2500);
+}
 $('#fq-del').addEventListener('click',e=>arm(e.currentTarget,'삭제',()=>{const id=editing&&editing.id;if(!id)return;S.questions.delete(id);picked.delete(id);closeOv();renderTalk();write(()=>rpc('del_question',{p_id:id}))}));
 $('#sel-x').addEventListener('click',()=>{picked.clear();renderTalk()});
 $('#sel-go').addEventListener('click',()=>{
