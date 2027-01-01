@@ -499,7 +499,7 @@ async function rpc(fn,args={}){
   const t=await r.text();return t?JSON.parse(t):null;
 }
 function lock(){$('#app').hidden=true;$('#lock').hidden=false;status('')}
-const toMap=a=>new Map((a||[]).map(x=>[x.id,x]));
+const toMap=a=>new Map((a||[]).filter(x=>x&&typeof x==='object'&&x.id!=null).map(x=>[x.id,x]));
 async function load(){
   if(!KEY)return lock();
   const g=gen;
