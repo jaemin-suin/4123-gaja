@@ -206,6 +206,10 @@ nav.tabs button.dot::after{content:"";position:absolute;top:8px;left:calc(50% + 
 .mv button{width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--surf);font-size:15px;line-height:1;color:var(--mute)}
 .mv button:disabled{opacity:.3}
 .qside{display:grid;gap:6px;justify-items:end}
+.qfnote{margin:0;padding:10px 12px;border-radius:12px;background:var(--tint);font-size:14px}
+.qfnote button{margin-left:6px}
+.sv{font-size:12px;font-weight:400;margin-left:6px;color:var(--mut,#777)}
+.sv.bad{color:var(--red)}
 /* 할 일: 담당·마감 */
 .task .tx{background:none;border:0;padding:0;text-align:start;width:100%;min-height:40px}
 .tmeta{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:13px;color:var(--mute);margin-top:2px}
@@ -325,6 +329,7 @@ nav.tabs button.dot::after{content:"";position:absolute;top:8px;left:calc(50% + 
       <button type="button" class="btn" id="q-add">질문 추가</button>
     </div>
     <div class="pills scrollx" role="group" aria-label="질문 보기" id="qf"></div>
+    <p class="qfnote" id="qf-note" hidden></p>
     <p class="small" style="margin:0">왼쪽 네모를 눌러 안건을 고르면, 아래에 나오는 막대에서 몇 차 회의로 넘길지 정할 수 있습니다. ↑↓로 순서를 바꾸고, 주제 이름을 누르면 접힙니다.</p>
     <div id="qs" class="page" style="padding:0"></div>
     <section class="card" id="rec-q-card">
@@ -402,7 +407,7 @@ nav.tabs button.dot::after{content:"";position:absolute;top:8px;left:calc(50% + 
     <h2 id="fq-t">질문</h2>
     <div class="row">
       <div><label for="fq-topic">주제</label><input id="fq-topic" list="topics" placeholder="예: 돈"><datalist id="topics"></datalist></div>
-      <div><label for="fq-title">제목</label><input id="fq-title" placeholder="예: 정산 주기" required></div>
+      <div><label for="fq-title">제목</label><input id="fq-title" placeholder="예: 정산 주기"></div>
     </div>
     <div><label for="fq-q">질문 내용</label><textarea id="fq-q" placeholder="무엇을 정해야 하는지 적어 주세요"></textarea></div>
     <div class="acts"><button type="button" class="del" id="fq-del">삭제</button><button type="button" class="btn ghost" data-close>취소</button><button class="btn">저장</button></div>
@@ -859,7 +864,7 @@ $('#ft-del').addEventListener('click',e=>arm(e.currentTarget,'삭제',()=>{const
 
 /* ---------- questions ---------- */
 const cards=new Map(),dirty=new Map(),timers=new Map();
-const field=(id,f,who)=>`<div data-who="${who}"><label for="q-${esc(id)}-${f}" data-lbl="${f}"></label><textarea id="q-${esc(id)}-${f}" data-q="${esc(id)}" data-f="${f}" rows="2"></textarea></div>`;
+const field=(id,f,who)=>`<div data-who="${who}"><label for="q-${esc(id)}-${f}"><span data-lbl="${f}"></span><span class="sv" data-sv="${esc(id)}|${f}" aria-live="polite"></span></label><textarea id="q-${esc(id)}-${f}" data-q="${esc(id)}" data-f="${f}" rows="2"></textarea></div>`;
 const qSort=(a,b)=>(a.ord??0)-(b.ord??0);
 function makeCard(q){
   const el=document.createElement('section');el.className='card q';
@@ -889,14 +894,16 @@ const topicOf=q=>q.topic||'기타';
 function qfTest(q){
   const f=QF.find(x=>x[0]===qf)[2];if(qf==='all')return true;
   /* 보기를 고른 순간의 목록을 유지 — 의견을 적는 중에 카드가 사라지지 않게 */
-  if(qfSnap&&qfSnap.known.has(q.id))return qfSnap.ids.has(q.id);
-  return !!f(q);
+  if(!qfSnap)return !!f(q);
+  if(!qfSnap.known.has(q.id)){qfSnap.known.add(q.id);if(f(q))qfSnap.ids.add(q.id)}
+  return qfSnap.ids.has(q.id);
 }
 function setQf(v){
   qf=v;ls.set('qf',v);const list=[...S.questions.values()].filter(q=>!q.rec),f=QF.find(x=>x[0]===v)[2];
   qfSnap={known:new Set(list.map(q=>q.id)),ids:new Set(list.filter(q=>f(q)).map(q=>q.id))};renderTalk();
 }
 $('#qf').addEventListener('click',e=>{const b=e.target.closest('[data-qf]');if(b)setQf(b.dataset.qf)});
+$('#qf-note').addEventListener('click',e=>{const b=e.target.closest('[data-qf]');if(b)setQf(b.dataset.qf)});
 function renderTalk(){
   const box=$('#qs'),all=[...S.questions.values()].sort(qSort),list=all.filter(q=>!q.rec),rec=all.filter(q=>q.rec);
   for(const id of [...picked])if(!S.questions.has(id))picked.delete(id);
@@ -927,6 +934,8 @@ function renderTalk(){
   }
   for(const [id,el] of cards)if(!list.some(q=>q.id===id)){el.remove();cards.delete(id)}
   let empty=0;for(const q of list){if(!q.a)empty++;if(!q.b)empty++}
+  const hid=list.length-shown.length,note=$('#qf-note');note.hidden=qf==='all'||!hid;
+  if(!note.hidden)note.innerHTML=`지금 “${QF.find(x=>x[0]===qf)[1]}” 보기라서 질문 ${hid}개가 가려져 있어요.<button type="button" class="btn ghost sm" data-qf="all">전체 보기</button>`;
   $('#talk-sum').textContent=list.length?`질문 ${list.length}개 · 합의 ${list.filter(q=>q.agreed).length}개 · 비어 있는 의견 ${empty}칸`:'';
   $('#topics').innerHTML=[...new Set(all.map(q=>q.topic).filter(Boolean))].map(t=>`<option value="${esc(t)}">`).join('');
   $('#rec-q-card').hidden=!rec.length;
@@ -939,12 +948,13 @@ function renderSel(){
   $('#sel-n').textContent=`안건 ${n}개 선택`;
   if(!$('#sel-seq').value){const mx=Math.max(0,...[...S.meetings.values()].map(m=>m.seq||0));$('#sel-seq').value=mx+1}
 }
+function sv(k,txt,bad){const s=document.querySelector(`[data-sv="${CSS.escape(k)}"]`);if(!s)return;s.textContent=txt;s.classList.toggle('bad',!!bad);clearTimeout(s._t);if(txt==='저장됨 ✓')s._t=setTimeout(()=>s.textContent='',4000)}
 function flush(k){
-  clearTimeout(timers.get(k));timers.delete(k);if(!dirty.has(k))return;
+  clearTimeout(timers.get(k));timers.delete(k);if(!dirty.has(k))return;sv(k,'저장 중…');
   const [id,f]=k.split('|'),v=dirty.get(k),q=S.questions.get(id);
   if(q)S.questions.set(id,{...q,[f]:v});
   /* 저장이 실패하면 적은 글을 그대로 두고, 다음 새로고침 때 다시 저장 */
-  write(()=>rpc('save_answer',{p_id:id,p_field:f,p_value:v})).then(ok=>{if(ok&&dirty.get(k)===v){dirty.delete(k);keepDirty()}});
+  write(()=>rpc('save_answer',{p_id:id,p_field:f,p_value:v})).then(ok=>{if(ok&&dirty.get(k)===v){dirty.delete(k);keepDirty();sv(k,'저장됨 ✓')}else if(!ok)sv(k,'저장 안 됨 · 글은 남아 있고 자동으로 다시 저장해요',true)});
 }
 /* 아직 저장 안 된 의견은 폰에도 보관 — 앱을 나갔다 와도 남게 */
 function keepDirty(){ls.set('dirty',JSON.stringify([...dirty]))}
@@ -952,7 +962,7 @@ try{for(const [k,v] of JSON.parse(ls.get('dirty')||'[]'))dirty.set(k,v)}catch(e)
 function flushAll(){for(const k of [...dirty.keys()])flush(k)}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flushAll()});
 addEventListener('pagehide',flushAll);
-$('#qs').addEventListener('input',e=>{const t=e.target;if(!t.dataset.q)return;const k=t.dataset.q+'|'+t.dataset.f;dirty.set(k,t.value);keepDirty();clearTimeout(timers.get(k));timers.set(k,setTimeout(()=>flush(k),1200))});
+$('#qs').addEventListener('input',e=>{const t=e.target;if(!t.dataset.q)return;const k=t.dataset.q+'|'+t.dataset.f;dirty.set(k,t.value);keepDirty();sv(k,'적는 중…');clearTimeout(timers.get(k));timers.set(k,setTimeout(()=>flush(k),1200))});
 $('#qs').addEventListener('change',e=>{const t=e.target;if(t.dataset.q)flush(t.dataset.q+'|'+t.dataset.f)});
 $('#qs').addEventListener('focusout',()=>setTimeout(()=>{if(!$('#qs').contains(document.activeElement))renderTalk()},300));
 /* 순서 바꾸기: 전체 순서를 다시 매겨 서버에 저장 */
@@ -997,13 +1007,14 @@ function openQ(id){
   const q=id?S.questions.get(id)||{}:{};editing={id};
   $('#fq-t').textContent=id?'질문 고치기':'질문 추가';
   let dr={};if(!id)try{dr=JSON.parse(ls.get('draft-q')||'{}')}catch(e){}
-  $('#fq-topic').value=q.topic||dr.topic||'';$('#fq-title').value=q.title||(id?q.q||'':dr.title||'');$('#fq-q').value=q.title?q.q||'':(id?'':dr.q||'');
+  $('#fq-topic').value=q.topic||dr.topic||'';$('#fq-title').value=id?q.title||'':dr.title||'';$('#fq-q').value=id?q.q||'':dr.q||'';
   $('#fq-del').hidden=!id;$('#fq-del').classList.remove('arm');$('#fq-del').textContent='삭제';openOv('f-q');
 }
 $('#f-q').addEventListener('submit',e=>{
   e.preventDefault();if(!editing)return;const id=editing.id;
   const a={p_id:id,p_topic:$('#fq-topic').value.trim(),p_title:$('#fq-title').value.trim(),p_q:$('#fq-q').value.trim()};
-  if(!a.p_title)return;if(!a.p_q)a.p_q=a.p_title;
+  if(!a.p_title&&!a.p_q){toast('제목이나 질문 내용을 적어 주세요.');return}
+  if(!a.p_title)a.p_title=a.p_q.split('\n')[0].slice(0,40);if(!a.p_q)a.p_q=a.p_title;
   if(id)S.questions.set(id,{...S.questions.get(id),topic:a.p_topic,title:a.p_title,q:a.p_q});
   closeOv();renderTalk();
   write(async()=>{const r=await rpc('save_question',a);if(r&&r.id){S.questions.set(r.id,r);renderTalk();if(!id)showQ(r.id)}})
